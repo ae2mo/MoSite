@@ -2,7 +2,7 @@
 # Copy this whole folder to the Home Assistant "addons" share as
 # addons\mosite, then install "MoSite" under Local add-ons.
 name: MoSite
-version: "1.2.0"
+version: "1.5.0"
 slug: mosite
 description: Budget planner, stock trader, meal planner and home/car maintenance logbook
 url: https://github.com/ae2mo/MoSite

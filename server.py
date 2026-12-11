@@ -266,6 +266,9 @@ class BudgetRequestHandler(BaseHTTPRequestHandler):
 
     def _send_file(self, path):
         if not os.path.isfile(path):
+            if not os.path.isfile(os.path.join(STATIC_DIR, "index.html")):
+                self._send_missing_static()
+                return
             self._send_json(404, {"error": "not found"})
             return
         ext = os.path.splitext(path)[1]
@@ -281,6 +284,31 @@ class BudgetRequestHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             if ext == ".html":
                 self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            self.wfile.write(body)
+        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError, OSError):
+            pass
+
+    def _send_missing_static(self):
+        """The server is running but the site's pages aren't next to it -
+        usually because files were downloaded one at a time from GitHub."""
+        body = (
+            "<!doctype html><html><head><meta charset='utf-8'><title>MoSite - files missing</title></head>"
+            "<body style='font-family:system-ui,sans-serif;max-width:640px;margin:40px auto;line-height:1.5'>"
+            "<h1>MoSite is running, but its pages are missing</h1>"
+            "<p>The <b>static</b> folder (which holds every page of the site) wasn't found next to "
+            "<code>server.py</code> in:</p><p><code>%s</code></p>"
+            "<p>This happens when files are downloaded one at a time from GitHub. To fix it:</p><ol>"
+            "<li>Quit MoSite (right-click the tray icon &rarr; Quit).</li>"
+            "<li>On the GitHub page, click the green <b>Code</b> button &rarr; <b>Download ZIP</b>.</li>"
+            "<li>Right-click the ZIP &rarr; <b>Extract All</b> (don't run it from inside the ZIP).</li>"
+            "<li>Open the extracted folder and double-click <b>Start Budget Site.bat</b>.</li></ol>"
+            "</body></html>" % BASE_DIR.replace("&", "&amp;").replace("<", "&lt;")
+        ).encode("utf-8")
+        try:
+            self.send_response(404)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
         except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError, OSError):
@@ -324,6 +352,13 @@ class BudgetRequestHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urlparse(self.path)
         route = parsed.path
+
+        if route == "/api/ping":
+            # Lets the start script tell MoSite apart from another program
+            # on the same port, and spot a missing "static" folder.
+            self._send_json(200, {"app": "MoSite", "port": PORT,
+                                  "static": os.path.isfile(os.path.join(STATIC_DIR, "index.html"))})
+            return
 
         if route == "/api/data":
             self._send_json(200, load_data())
@@ -589,6 +624,73 @@ class BudgetRequestHandler(BaseHTTPRequestHandler):
             self._send_json(500, {"error": str(e)})
 
 
+class MoSiteHTTPServer(ThreadingHTTPServer):
+    """On Windows, Python's default SO_REUSEADDR lets this server "share" a
+    port another program is already using - and that other program keeps
+    answering, so the site just shows "not found". Bind exclusively there
+    instead, so a busy port is noticed and another one is picked."""
+    if os.name == "nt":
+        allow_reuse_address = False
+
+        def server_bind(self):
+            import socket
+            excl = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+            if excl is not None:
+                self.socket.setsockopt(socket.SOL_SOCKET, excl, 1)
+            super().server_bind()
+
+
+# The port actually in use is written here so Start Budget Site.bat (and the
+# tray icon) open the right address when 8000 was taken.
+PORT_FILE = os.path.join(BASE_DIR, "mosite_port.txt")
+PORT_TRIES = 11  # 8000 to 8010
+
+
+class AlreadyRunning(Exception):
+    def __init__(self, port):
+        super().__init__("MoSite is already running on port %d" % port)
+        self.port = port
+
+
+def _is_mosite(port):
+    """True if whatever is answering on this port is MoSite itself."""
+    try:
+        from urllib.request import urlopen
+        with urlopen("http://127.0.0.1:%d/api/ping" % port, timeout=2) as r:
+            return json.loads(r.read().decode("utf-8")).get("app") == "MoSite"
+    except Exception:
+        return False
+
+
+def _write_port_file(port):
+    try:
+        with open(PORT_FILE, "w", encoding="ascii") as f:
+            f.write(str(port))
+    except OSError:
+        pass
+
+
+def make_server():
+    """Starts listening on PORT, or the next free port if another program has
+    it. Raises AlreadyRunning if MoSite itself is already on one of them."""
+    global PORT
+    first = PORT
+    last_error = None
+    for port in range(first, first + PORT_TRIES):
+        try:
+            httpd = MoSiteHTTPServer((HOST, port), BudgetRequestHandler)
+        except OSError as e:
+            last_error = e
+            if _is_mosite(port):
+                _write_port_file(port)
+                raise AlreadyRunning(port)
+            continue
+        PORT = port
+        _write_port_file(port)
+        return httpd
+    raise OSError("Ports %d-%d are all in use by other programs (%s)" % (first, first + PORT_TRIES - 1, last_error))
+
+
 def _local_network_ip():
     """Best-effort guess at this machine's own LAN IP, so the startup
     message points at an address that actually works on whatever network
@@ -621,7 +723,13 @@ def main():
         stocks_engine.start_scheduler()  # hourly Auto Mode cycle (no-op unless switched on)
     except Exception:
         pass
-    httpd = ThreadingHTTPServer((HOST, PORT), BudgetRequestHandler)
+    try:
+        httpd = make_server()
+    except AlreadyRunning as e:
+        print("MoSite is already running - open http://localhost:%d" % e.port)
+        return
+    if PORT != 8000:
+        print("Port 8000 is being used by another program, so MoSite is using port %d." % PORT)
     print("Home Budget Planner running.")
     print(f"  Local:   http://localhost:{PORT}")
     local_ip = _local_network_ip()

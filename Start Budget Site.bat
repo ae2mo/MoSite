@@ -49,6 +49,21 @@ if "!PYCMD!"=="" (
     goto :eof
 )
 
+rem The site's pages live in the "static" folder. It's missing when files
+rem were downloaded one at a time from GitHub instead of as a ZIP.
+if not exist "%~dp0static\index.html" (
+    echo.
+    echo The "static" folder ^(all of MoSite's pages^) is missing from:
+    echo   %~dp0
+    echo.
+    echo Download the whole project instead: on the GitHub page click the green
+    echo "Code" button, then "Download ZIP". Right-click the ZIP, choose
+    echo "Extract All", and run Start Budget Site.bat from the extracted folder.
+    echo.
+    pause
+    goto :eof
+)
+
 echo Checking requirements (only needed the first time, or after an update)...
 echo.
 "!PYCMD!" -m pip install --disable-pip-version-check --no-warn-script-location -r requirements-stocks.txt -r requirements-tray.txt -r requirements-statement-import.txt
@@ -80,22 +95,29 @@ if "!PYWCMD!"=="" (
 
 echo Starting Home Budget Planner in the system tray...
 del /f /q "tray_launcher_error.log" >nul 2>nul
+del /f /q "mosite_port.txt" >nul 2>nul
 start "" "!PYWCMD!" "%~dp0tray_launcher.py"
 
+rem MoSite writes the port it ended up on to mosite_port.txt (8000, or the
+rem next free one if another program already uses 8000). Ask that port's
+rem /api/ping so another program answering there isn't mistaken for MoSite.
 echo Waiting for it to come up...
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-    "$ok=$false; for($i=0;$i -lt 12;$i++){try{$r=Invoke-WebRequest -Uri 'http://127.0.0.1:8000/' -UseBasicParsing -TimeoutSec 3; if($r.StatusCode -eq 200){$ok=$true; break}}catch{Start-Sleep -Milliseconds 500}}; if(-not $ok){exit 1}"
+    "$f='%~dp0mosite_port.txt'; for($i=0;$i -lt 30;$i++){ $p=8000; if(Test-Path $f){ $p=[int](Get-Content $f -Raw).Trim() }; try{ $r=Invoke-RestMethod -Uri ('http://127.0.0.1:'+$p+'/api/ping') -TimeoutSec 3; if($r.app -eq 'MoSite'){ exit 0 } }catch{}; Start-Sleep -Milliseconds 500 }; exit 1"
 
 if !errorlevel!==0 (
+    set SITEPORT=8000
+    if exist "mosite_port.txt" set /p SITEPORT=<"mosite_port.txt"
     echo.
-    echo Success - the site is responding at http://localhost:8000
-    echo Look for the blue $ icon in the system tray ^(near the clock^).
-    timeout /t 4 >nul
+    echo Success - MoSite is running at http://localhost:!SITEPORT!
+    if not "!SITEPORT!"=="8000" echo ^(Another program on this PC uses port 8000, so MoSite picked !SITEPORT!.^)
+    echo Look for the blue $ icon in the system tray ^(near the clock^) - click it to open the site.
+    timeout /t 6 >nul
     goto :eof
 )
 
 echo.
-echo The site isn't responding yet. Checking for a startup error...
+echo MoSite isn't responding yet. Checking for a startup error...
 if exist "tray_launcher_error.log" (
     echo.
     echo ---- tray_launcher_error.log ----

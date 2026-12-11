@@ -123,6 +123,16 @@ internet connection is only needed the first time).
 
 ## Running it
 
+**Downloading from GitHub:** click the green **Code** button →
+**Download ZIP**, then right-click the ZIP → **Extract All** and run
+`Start Budget Site.bat` from the extracted folder. Don't download files one
+at a time - the `static` folder holds every page of the site, and without
+it the site only shows "not found".
+
+If another program on your PC already uses port 8000, MoSite automatically
+picks the next free port (8001, 8002, ...). The start script and the tray
+icon's tooltip show which address to use.
+
 **Windows:** just double-click `Start Budget Site.bat` — it finds Python,
 installs requirements automatically, and starts the server for you. It
 runs with no console window at all: instead you'll get a small **$** icon

@@ -59,7 +59,11 @@ except ImportError:
 
 import server as budget_server
 
-URL = "http://localhost:%d" % budget_server.PORT
+
+def site_url():
+    # The port is only known once the server has started (8000, or the next
+    # free one if another program is using 8000).
+    return "http://localhost:%d" % budget_server.PORT
 
 
 def make_icon_image():
@@ -96,15 +100,15 @@ def start_http_server():
     budget_server.load_data()
     budget_server.load_meals_data()
     try:
-        httpd = budget_server.ThreadingHTTPServer(
-            (budget_server.HOST, budget_server.PORT), budget_server.BudgetRequestHandler
-        )
+        # Uses port 8000, or the next free one if another program has it.
+        httpd = budget_server.make_server()
+    except budget_server.AlreadyRunning:
+        raise
     except OSError as e:
         raise RuntimeError(
-            "Couldn't start the server on port %d (%s). This almost always "
-            "means another copy is already running - check Task Manager "
-            "for an existing python.exe/pythonw.exe, or a leftover console "
-            "window, and close it before starting a new one." % (budget_server.PORT, e)
+            "Couldn't start the server (%s). Other programs are using ports "
+            "8000-8010 - close one of them, or check Task Manager for a "
+            "leftover python.exe/pythonw.exe." % e
         )
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
@@ -120,17 +124,23 @@ def start_http_server():
 
 
 def main():
-    httpd = start_http_server()
+    try:
+        httpd = start_http_server()
+    except budget_server.AlreadyRunning as e:
+        # Started twice - the first copy already has a tray icon, so just
+        # open the site instead of adding a second one.
+        webbrowser.open("http://localhost:%d" % e.port)
+        return
 
     def open_site(icon=None, item=None):
-        webbrowser.open(URL)
+        webbrowser.open(site_url())
 
     def restart_app(icon, item):
-        # Spawn a fresh copy first, then shut this one down - avoids a gap
-        # where the tray icon/port would briefly disappear entirely.
-        subprocess.Popen([sys.executable, os.path.abspath(__file__)], cwd=BASE_DIR)
+        # Free the port first, then start the fresh copy - otherwise the new
+        # copy would see the port busy and move to another one.
         httpd.shutdown()
         httpd.server_close()
+        subprocess.Popen([sys.executable, os.path.abspath(__file__)], cwd=BASE_DIR)
         icon.stop()
         os._exit(0)
 
@@ -147,7 +157,7 @@ def main():
     icon = pystray.Icon(
         "home-budget-planner",
         make_icon_image(),
-        "MoSite - click to open",
+        "MoSite - click to open (%s)" % site_url(),
         menu,
     )
     icon.run()

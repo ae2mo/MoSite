@@ -3,6 +3,8 @@
 # breaks by excluding them; they just aren't tracked by git.
 data.json
 maintenance_data.json
+mocrawler_data.json
+addon_sync.json
 stocks_data.json
 backups/
 
@@ -12,6 +14,12 @@ backups/
 # on the Meal Planner's Shopping List tab.
 stocks_config.json
 homeassistant_config.json
+
+# MoCrawler page - kept on this computer only, never published
+mocrawler_*.py
+requirements-mocrawler.txt
+static/mocrawler/
+wow-addon/
 
 # Personal files / scratch
 *.pdf
@@ -25,5 +33,6 @@ __pycache__/
 *.pyc
 *.tmp
 
-# Logs
+# Logs / runtime
 tray_launcher_error.log
+mosite_port.txt
